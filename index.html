@@ -43,6 +43,17 @@ dialog label{display:block;font-size:12px;color:var(--mut);margin:8px 0 2px}
 .acc{display:flex;gap:8px;margin-top:14px;justify-content:flex-end}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;gap:10px;align-items:center;white-space:nowrap}
 #toast button{background:none;border:0;color:inherit;font-weight:700}
+[hidden]{display:none!important}
+.secando{border-left:4px solid #d97706;display:block}.secando b{color:#d97706}
+.cli{display:block;cursor:pointer}.cli>div:first-child{display:flex;justify-content:space-between;gap:10px;font-weight:600}
+.pend{color:var(--ac);font-weight:600;white-space:nowrap}
+.ficha{display:flex;align-items:center;gap:8px;margin:4px 0 10px}.ficha h1{font-size:18px}
+#fObs{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;display:grid;gap:6px}
+#fObs .dos{align-items:end}
+table{width:100%;border-collapse:collapse;font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+td,th{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:600;font-size:12px}
+td.n,th.n{text-align:right}
+#bus{margin:4px 0 2px}
 </style>
 </head>
 <body>
@@ -53,6 +64,7 @@ dialog label{display:block;font-size:12px;color:var(--mut);margin:8px 0 2px}
   <div class="ayuda">Podés escribir: <b>hoy · mañana · viernes · 27/12 · p1 · cada mes · @Soja</b></div>
   <div class="row" id="vistas" style="margin-top:12px"></div>
   <div class="row" id="proys"></div>
+  <input id="bus" type="search" placeholder="Buscar cliente, campo o algo que anotaste (ej. cebada)…" autocomplete="off" hidden>
   <div id="lista"></div>
 </main>
 <div id="toast"><span></span><button>Deshacer</button></div>
@@ -84,7 +96,7 @@ const $=s=>document.querySelector(s);
 const leer=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const poner=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 let db=leer('ag_db',{tareas:[],proyectos:[]}), cola=leer('ag_cola',[]), conf=leer('ag_conf',{}),
-    ui=leer('ag_ui',{esp:'trabajo',vista:'hoy',proy:''}), ocupado=false, editando=null, deshacer=null;
+    ui=leer('ag_ui',{esp:'trabajo',vista:'hoy',proy:'',cliente:''}), ocupado=false, editando=null, deshacer=null;
 
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const hoy=()=>iso(new Date());
@@ -160,13 +172,18 @@ async function sync(){
   if(ocupado)return;ocupado=true;$('#estado').textContent='Sincronizando…';
   let bien=false;
   const env=cola.slice();
+  // Clientes y secadora se piden cada 10 minutos como mucho (son planillas grandes)
+  const externos=!db.extAt||Date.now()-db.extAt>6e5;
   try{
-    const r=await(await fetch(conf.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({clave:conf.clave,ops:env})})).json();
+    const r=await(await fetch(conf.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({clave:conf.clave,ops:env,externos})})).json();
     if(!r.ok)throw new Error(r.error);
     cola.splice(0,env.length);
-    db={tareas:r.tareas,proyectos:r.proyectos,venc:r.venc||db.venc||[],url:r.urlFinanzas||db.url};cola.forEach(aplicar);
+    db={tareas:r.tareas,proyectos:r.proyectos,venc:r.venc||db.venc||[],url:r.urlFinanzas||db.url,
+        clientes:r.clientes||db.clientes,secado:r.secado||db.secado,extAt:externos&&r.clientes&&r.secado?Date.now():db.extAt};cola.forEach(aplicar);
     poner('ag_db',db);poner('ag_cola',cola);bien=true;
-    $('#estado').textContent=r.errorVenc?'✓ Tareas al día · sin Finanzas':'✓ Al día';pintar();
+    const faltan=[r.errorVenc&&'Finanzas',r.errorClientes&&'Ingresos',r.errorSecado&&'planta'].filter(Boolean);
+    $('#estado').textContent=faltan.length?'✓ Tareas al día · sin '+faltan.join(', '):'✓ Al día';
+    $('#estado').title=[r.errorVenc,r.errorClientes,r.errorSecado].filter(Boolean).join('\n');pintar();
   }catch(e){
     $('#estado').textContent=e.message==='Clave incorrecta'?'Clave incorrecta':'Sin conexión'+(cola.length?' · '+cola.length+' pendientes':'');
   }
@@ -176,22 +193,28 @@ async function sync(){
 
 /* ----- pantalla ----- */
 const ESP=[['trabajo','Trabajo'],['personal','Personal'],['todo','Todo']];
-const VISTAS=[['hoy','Hoy'],['prox','Próximas'],['todas','Todas'],['hechas','Hechas']];
+const VISTAS=[['hoy','Hoy'],['prox','Próximas'],['todas','Todas'],['clientes','Clientes'],['hechas','Hechas']];
 const enEsp=x=>ui.esp==='todo'||x.espacio===ui.esp;
 const botones=(l,sel,attr)=>l.map(([v,n])=>`<button data-${attr}="${esc(v)}" class="${v===sel?'on':''}">${esc(n)}</button>`).join('');
 const linda=f=>f===hoy()?'Hoy':fecha(f).toLocaleDateString('es-AR',{weekday:'short',day:'numeric',month:'short'});
 
 function item(x){
   const m=[x.fecha&&`<span class="${x.fecha<hoy()&&x.hecha!=='1'?'late':''}">${esc(linda(x.fecha))}</span>`,
-    x.repite&&'↻', x.proyecto&&esc(x.proyecto), x.etiquetas&&esc('@'+x.etiquetas)].filter(Boolean).join(' · ');
+    x.repite&&'↻', x.cliente&&ui.vista!=='clientes'&&'👤 '+esc(x.cliente), x.proyecto&&esc(x.proyecto), x.etiquetas&&esc('@'+x.etiquetas),
+    x.cliente&&x.creada&&ui.vista==='clientes'&&'anotada '+esc(linda(x.creada))].filter(Boolean).join(' · ');
   return `<div class="t p${esc(x.prioridad)} ${x.hecha==='1'?'done':''}" data-id="${esc(x.id)}">
   <button class="chk" aria-label="Completar">${x.hecha==='1'?'✓':''}</button>
   <div class="c"><div>${esc(x.titulo)}</div><div class="m">${m}</div>${x.nota?`<div class="m">${esc(x.nota)}</div>`:''}</div></div>`;
 }
 function pintar(){
   document.documentElement.dataset.esp=ui.esp;
+  if(ui.esp==='personal'&&ui.vista==='clientes')ui.vista='hoy';
+  const enCli=ui.vista==='clientes';
   $('#esp').innerHTML=botones(ESP,ui.esp,'e');
-  $('#vistas').innerHTML=botones(VISTAS,ui.vista,'v');
+  $('#vistas').innerHTML=botones(VISTAS.filter(v=>v[0]!=='clientes'||ui.esp!=='personal'),ui.vista,'v');
+  $('#nueva').hidden=$('.ayuda').hidden=$('#proys').hidden=enCli;
+  $('#bus').hidden=!enCli||!!ui.cliente;
+  if(enCli){$('#lista').innerHTML=secando()+(ui.cliente?ficha(ui.cliente):listaClientes());return}
   const nombres=[...new Set(db.proyectos.filter(enEsp).map(p=>p.nombre))];
   $('#proys').innerHTML=botones([['','Todos los proyectos'],...nombres.map(n=>[n,n])],ui.proy,'p')+'<button id="bProy">+ Proyecto</button>';
   let l=db.tareas.filter(x=>enEsp(x)&&(!ui.proy||x.proyecto===ui.proy));
@@ -201,13 +224,15 @@ function pintar(){
   if(ui.vista==='hechas'){
     h=sec('Completadas',l.filter(x=>x.hecha==='1').sort((a,b)=>b.completadaEl.localeCompare(a.completadaEl)).slice(0,50));
   }else{
-    l=l.filter(x=>x.hecha!=='1').sort(orden);
+    // Las observaciones de clientes sin fecha límite quedan solo en la ficha del cliente
+    l=l.filter(x=>x.hecha!=='1'&&(!x.cliente||x.fecha)).sort(orden);
     if(ui.vista==='hoy')h=sec('Vencidas',l.filter(x=>x.fecha&&x.fecha<hoy()))+sec('Hoy',l.filter(x=>x.fecha===hoy()).sort((a,b)=>a.prioridad-b.prioridad));
     else if(ui.vista==='prox')[...new Set(l.filter(x=>x.fecha>hoy()).map(x=>x.fecha))].forEach(f=>h+=sec(linda(f),l.filter(x=>x.fecha===f)));
-    else [...new Set(l.map(x=>x.proyecto||'Sin proyecto'))].sort().forEach(p=>h+=sec(p,l.filter(x=>(x.proyecto||'Sin proyecto')===p)));
+    else{const g=x=>x.proyecto||(x.cliente?'Clientes':'Sin proyecto');
+      [...new Set(l.map(g))].sort().forEach(p=>h+=sec(p,l.filter(x=>g(x)===p)))}
   }
   if(ui.esp!=='trabajo'&&!ui.proy&&(ui.vista==='hoy'||ui.vista==='prox'))h+=vencimientos();
-  $('#lista').innerHTML=h||'<p class="ayuda" style="text-align:center;margin-top:30px">No hay tareas acá.</p>';
+  $('#lista').innerHTML=(ui.vista==='hoy'?secando():'')+(h||'<p class="ayuda" style="text-align:center;margin-top:30px">No hay tareas acá.</p>');
 }
 
 function vencimientos(){
@@ -222,6 +247,95 @@ function vencimientos(){
   <div class="m"><span class="${v.fecha<hoy()?'late':''}">${esc(linda(v.fecha))}</span>${v.debito?' · débito automático':''}</div></a>`).join('');
 }
 
+/* ----- secadora (Control Secado y Cubicaje) ----- */
+const num=(n,d=0)=>Number(n).toLocaleString('es-AR',{maximumFractionDigits:d});
+function secando(){
+  const p=db.secado?.pasadas||[];
+  if(ui.esp==='personal'||!p.length)return '';
+  const tn=p.reduce((s,x)=>s+x.tn,0);
+  return `<h2>Secando · ${num(tn)} tn en los últimos ${db.secado.dias} días</h2><div class="t secando">`+
+    p.slice(0,4).map(x=>`<div><b>${esc(x.cereal)}</b> · silo ${esc(x.origen)} → ${esc(x.destino)} · ${num(x.hEnt,1)}% → ${num(x.hSal,1)}% · ${num(x.tn)} tn
+    <div class="m">${esc(linda(x.fecha))}${x.pasada>1?' · pasada '+esc(x.pasada):''}</div></div>`).join('')+
+    (p.length>4?`<div class="m">y ${p.length-4} pasadas más</div>`:'')+'</div>';
+}
+
+/* ----- clientes (lista de Ingresos y Egresos CL + tus observaciones) ----- */
+const nomCli=s=>String(s||'').replace(/\s+/g,' ').trim().toUpperCase();
+let cacheCli=null;
+function clientes(){
+  const c=db.clientes||{lista:[],ing:[],egr:[]};
+  const firma=c.ing.length+'|'+c.egr.length+'|'+c.lista.length+'|'+db.tareas.length+'|'+(db.extAt||0);
+  if(cacheCli&&cacheCli.c===c&&cacheCli.firma===firma)return cacheCli.m;
+  const m=new Map(), de=n=>{n=nomCli(n);if(!m.has(n))m.set(n,{n,ing:[],egr:[],ult:'',campos:new Set()});return m.get(n)};
+  c.lista.forEach(de);
+  c.ing.forEach(r=>{const x=de(r[1]);x.ing.push(r);if(r[2])x.campos.add(r[2]);if(r[0]>x.ult)x.ult=r[0]});
+  c.egr.forEach(r=>{const x=de(r[1]);x.egr.push(r);if(r[0]>x.ult)x.ult=r[0]});
+  db.tareas.forEach(t=>{if(t.cliente)de(t.cliente)});
+  cacheCli={c,firma,m};return m;
+}
+const obsDe=n=>db.tareas.filter(t=>t.cliente===n);
+function listaClientes(){
+  const q=sinAc($('#bus').value.trim()), m=clientes();
+  const hace=new Date();hace.setFullYear(hace.getFullYear()-1);const lim=iso(hace);
+  let l=[...m.values()].map(x=>({...x,obs:obsDe(x.n),pend:obsDe(x.n).filter(t=>t.hecha!=='1').length}));
+  let encontradas={};
+  if(q)l=l.filter(x=>{
+    const o=x.obs.filter(t=>sinAc(t.titulo+' '+t.nota).includes(q));
+    if(o.length)encontradas[x.n]=o;
+    return sinAc(x.n).includes(q)||[...x.campos].some(c=>sinAc(c).includes(q))||o.length;
+  });
+  else l=l.filter(x=>x.pend||x.obs.length||x.ult>=lim);
+  l.sort((a,b)=>(b.pend>0)-(a.pend>0)||b.ult.localeCompare(a.ult)||a.n.localeCompare(b.n));
+  let h=`<h2>${q?'Resultados':'Clientes con movimiento o notas'} (${l.length})</h2>`;
+  h+=l.slice(0,150).map(x=>{
+    const cer=[...new Set(x.ing.map(r=>r[3]).filter(Boolean))].join(', ');
+    const sub=[x.ult&&'último movimiento '+linda(x.ult),cer,x.campos.size?[...x.campos].join(', '):''].filter(Boolean).join(' · ');
+    return `<div class="t cli" data-cli="${esc(x.n)}"><div><span>${esc(x.n)}</span>${x.pend?`<span class="pend">${x.pend} pendiente${x.pend>1?'s':''}</span>`:''}</div>
+    ${sub?`<div class="m">${esc(sub)}</div>`:''}${(encontradas[x.n]||[]).slice(0,3).map(t=>`<div class="m">“${esc(t.titulo)}”</div>`).join('')}</div>`}).join('');
+  const raw=$('#bus').value.trim();
+  if(raw&&!l.some(x=>sinAc(x.n).includes(q)))h+=`<button data-cli="${esc(nomCli(raw))}" style="width:100%;margin-top:6px">+ Abrir ficha nueva: ${esc(nomCli(raw))}</button>`;
+  if(!db.clientes)h+='<p class="ayuda">Todavía no se cargó la lista de Ingresos. Conectá la planilla en ⚙ o esperá a que diga "✓ Al día".</p>';
+  else if(!q)h+=`<p class="ayuda">Buscá arriba para ver cualquiera de los ${m.size} clientes.</p>`;
+  return h;
+}
+function ficha(n){
+  const x=clientes().get(n)||{n,ing:[],egr:[],campos:new Set()}, obs=obsDe(n);
+  const pend=obs.filter(t=>t.hecha!=='1').sort((a,b)=>(a.fecha||'9999').localeCompare(b.fecha||'9999')||(b.creada||'').localeCompare(a.creada||''));
+  const res=obs.filter(t=>t.hecha==='1').sort((a,b)=>(b.completadaEl||'').localeCompare(a.completadaEl||''));
+  let h=`<div class="ficha"><button data-cli="">←</button><h1>${esc(n)}</h1></div>`+
+  `<form id="fObs"><textarea name="t" rows="2" placeholder="Anotá lo que te dijeron (ej. 60 TN de cebada van a la campaña 25/26)" required></textarea>
+   <div class="dos"><div><label class="ayuda">Fecha límite (opcional)</label><input type="date" name="f"></div><button class="pri">Agregar</button></div></form>`;
+  h+=`<h2>Pendientes (${pend.length})</h2>`+(pend.length?pend.map(item).join(''):'<p class="ayuda">Nada pendiente.</p>');
+  // Entregas: cada fila de Ingresos es un camión (la planilla no tiene kilos)
+  const porCereal=(rows,iC)=>{const g={};rows.forEach(r=>{const k=r[iC]||'Sin cereal';(g[k]=g[k]||[]).push(r)});return g};
+  if(x.ing.length){
+    const g=porCereal(x.ing,3);
+    h+=`<h2>Ingresos a planta (${x.ing.length} camion${x.ing.length>1?'es':''})</h2><table><tr><th>Cereal</th><th class="n">Camiones</th><th class="n">Hum. prom.</th><th>Último</th></tr>`+
+      Object.entries(g).sort((a,b)=>b[1].length-a[1].length).map(([c,r])=>{
+        const hs=r.map(z=>parseFloat(String(z[5]).replace(',','.'))).filter(v=>v>0);
+        return `<tr><td>${esc(c)}</td><td class="n">${r.length}</td><td class="n">${hs.length?num(hs.reduce((s,v)=>s+v,0)/hs.length,1)+'%':''}</td><td>${esc(linda(r.reduce((u,z)=>z[0]>u?z[0]:u,'')))}</td></tr>`}).join('')+'</table>';
+    if(x.campos.size)h+=`<p class="m">Campos: ${esc([...x.campos].join(', '))}</p>`;
+    h+='<h2>Últimos camiones</h2>'+[...x.ing].sort((a,b)=>b[0].localeCompare(a[0])).slice(0,8).map(r=>
+      `<div class="m">${esc([linda(r[0]),r[3],r[2],r[6],r[4],parseFloat(String(r[5]).replace(',','.'))>0&&num(parseFloat(String(r[5]).replace(',','.')),1)+'%'].filter(Boolean).join(' · '))}</div>`).join('');
+  }
+  if(x.egr.length){
+    const g=porCereal(x.egr,2);
+    h+=`<h2>Retiros / egresos (${x.egr.length} camion${x.egr.length>1?'es':''})</h2><table><tr><th>Cereal</th><th class="n">Camiones</th><th>Destino</th><th>Último</th></tr>`+
+      Object.entries(g).map(([c,r])=>`<tr><td>${esc(c)}</td><td class="n">${r.length}</td><td>${esc([...new Set(r.map(z=>z[3]).filter(Boolean))].join(', '))}</td><td>${esc(linda(r.reduce((u,z)=>z[0]>u?z[0]:u,'')))}</td></tr>`).join('')+'</table>';
+  }
+  if(!x.ing.length&&!x.egr.length)h+='<p class="ayuda">Sin camiones en Ingresos y Egresos.</p>';
+  if(res.length)h+=`<h2>Resueltas (${res.length})</h2>`+res.slice(0,30).map(item).join('');
+  return h;
+}
+document.addEventListener('submit',e=>{
+  if(e.target.id!=='fObs')return;
+  e.preventDefault();const f=e.target.elements, t=f.t.value.trim();if(!t)return;
+  const fe=f.f.value;
+  hacer({tipo:'guardar',tarea:{id:nid(),titulo:t,nota:'',espacio:'trabajo',proyecto:'',etiquetas:'',prioridad:'3',fecha:fe,repite:'',
+    diaBase:fe?String(+fe.slice(8)):'',hecha:'',completadaEl:'',actualizado:'',cliente:ui.cliente,creada:hoy()}});
+});
+$('#bus').oninput=()=>{$('#lista').innerHTML=secando()+listaClientes()};
+
 function completar(x){
   const antes={...x}, ops=[];
   if(x.hecha==='1')ops.push({tipo:'guardar',tarea:{...x,hecha:'',completadaEl:''}});
@@ -233,7 +347,7 @@ function completar(x){
   if(!x.repite||x.hecha==='1')deshacer=[{tipo:'guardar',tarea:antes}];
   hacer(...ops);
   const t=$('#toast');t.style.display='flex';
-  t.firstElementChild.textContent=antes.hecha==='1'?'Reabierta':antes.repite?'Hecha. Vuelve '+linda(ops[0].tarea.fecha):'Hecha';
+  t.firstElementChild.textContent=antes.hecha==='1'?'Reabierta':antes.repite?'Hecha. Vuelve '+linda(ops[0].tarea.fecha):antes.cliente?'Resuelta':'Hecha';
   clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',5000);
 }
 $('#toast button').onclick=()=>{if(deshacer)hacer(...deshacer);deshacer=null;$('#toast').style.display='none'};
@@ -267,9 +381,10 @@ $('#nueva').onsubmit=e=>{
   hacer({tipo:'guardar',tarea:{id:nid(),nota:'',espacio:esp,proyecto:db.proyectos.some(p=>p.nombre===ui.proy&&p.espacio===esp)?ui.proy:'',hecha:'',completadaEl:'',actualizado:'',...t}});
 };
 document.addEventListener('click',e=>{
-  const b=e.target.closest('button'), c=e.target.closest('.t');
-  if(b?.dataset.e){ui.esp=b.dataset.e;ui.proy=''}
-  else if(b?.dataset.v)ui.vista=b.dataset.v;
+  const b=e.target.closest('button'), c=e.target.closest('.t'), cl=e.target.closest('[data-cli]');
+  if(cl){ui.cliente=cl.dataset.cli;poner('ag_ui',ui);pintar();scrollTo(0,0);return}
+  if(b?.dataset.e){ui.esp=b.dataset.e;ui.proy='';ui.cliente=''}
+  else if(b?.dataset.v){ui.vista=b.dataset.v;ui.cliente=''}
   else if(b&&'p'in b.dataset)ui.proy=b.dataset.p;
   else if(b?.id==='bProy'){
     const n=(prompt('Nombre del proyecto'+(ui.esp==='todo'?' (Personal)':''))||'').trim();
@@ -293,3 +408,4 @@ if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch((
 </script>
 </body>
 </html>
+
