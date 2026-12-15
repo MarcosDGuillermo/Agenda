@@ -44,7 +44,14 @@ dialog label{display:block;font-size:12px;color:var(--mut);margin:8px 0 2px}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;gap:10px;align-items:center;white-space:nowrap}
 #toast button{background:none;border:0;color:inherit;font-weight:700}
 [hidden]{display:none!important}
-.secando{border-left:4px solid #d97706;display:block}.secando b{color:#d97706}
+.secando{border-left:4px solid #d97706;display:block}
+details.planta{background:var(--card);border:1px solid var(--line);border-left:4px solid #3b7dd8;border-radius:10px;padding:10px;margin-bottom:6px}
+details.planta summary{cursor:pointer;font-weight:600;display:flex;gap:8px;align-items:center;list-style:none}
+details.planta summary::-webkit-details-marker{display:none}
+details.planta summary span{flex:1}details.planta h3{font-size:12px;color:var(--mut);margin:12px 0 4px;text-transform:uppercase;letter-spacing:.05em}
+.lin{display:flex;gap:6px;font-size:14px;padding:3px 0;border-bottom:1px solid var(--line)}.lin:last-child{border:0}
+.paso{flex:none;width:92px;font-size:12px;font-weight:600;color:#3b7dd8}
+.late .paso,.lin.late{color:var(--late)}.secando b{color:#d97706}
 .cli{display:block;cursor:pointer}.cli>div:first-child{display:flex;justify-content:space-between;gap:10px;font-weight:600}
 .pend{color:var(--ac);font-weight:600;white-space:nowrap}
 .ficha{display:flex;align-items:center;gap:8px;margin:4px 0 10px}.ficha h1{font-size:18px}
@@ -172,14 +179,14 @@ async function sync(){
   if(ocupado)return;ocupado=true;$('#estado').textContent='Sincronizando…';
   let bien=false;
   const env=cola.slice();
-  // Clientes y secadora se piden cada 10 minutos como mucho (son planillas grandes)
-  const externos=!db.extAt||Date.now()-db.extAt>6e5;
+  // Clientes, planta y secadora se piden cada 2 minutos como mucho (son planillas grandes)
+  const externos=!db.extAt||Date.now()-db.extAt>12e4;
   try{
     const r=await(await fetch(conf.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({clave:conf.clave,ops:env,externos})})).json();
     if(!r.ok)throw new Error(r.error);
     cola.splice(0,env.length);
     db={tareas:r.tareas,proyectos:r.proyectos,venc:r.venc||db.venc||[],url:r.urlFinanzas||db.url,
-        clientes:r.clientes||db.clientes,secado:r.secado||db.secado,extAt:externos&&r.clientes&&r.secado?Date.now():db.extAt};cola.forEach(aplicar);
+        clientes:r.clientes||db.clientes,planta:r.planta||db.planta,secado:r.secado||db.secado,extAt:externos&&r.clientes&&r.secado?Date.now():db.extAt};cola.forEach(aplicar);
     poner('ag_db',db);poner('ag_cola',cola);bien=true;
     const faltan=[r.errorVenc&&'Finanzas',r.errorClientes&&'Ingresos',r.errorSecado&&'planta'].filter(Boolean);
     $('#estado').textContent=faltan.length?'✓ Tareas al día · sin '+faltan.join(', '):'✓ Al día';
@@ -232,7 +239,7 @@ function pintar(){
       [...new Set(l.map(g))].sort().forEach(p=>h+=sec(p,l.filter(x=>g(x)===p)))}
   }
   if(ui.esp!=='trabajo'&&!ui.proy&&(ui.vista==='hoy'||ui.vista==='prox'))h+=vencimientos();
-  $('#lista').innerHTML=(ui.vista==='hoy'?secando():'')+(h||'<p class="ayuda" style="text-align:center;margin-top:30px">No hay tareas acá.</p>');
+  $('#lista').innerHTML=(ui.vista==='hoy'?plantaHoy()+secando():'')+(h||'<p class="ayuda" style="text-align:center;margin-top:30px">No hay tareas acá.</p>');
 }
 
 function vencimientos(){
@@ -258,6 +265,34 @@ function secando(){
     <div class="m">${esc(linda(x.fecha))}${x.pasada>1?' · pasada '+esc(x.pasada):''}</div></div>`).join('')+
     (p.length>4?`<div class="m">y ${p.length-4} pasadas más</div>`:'')+'</div>';
 }
+
+/* ----- planta hoy (Ingresos y Egresos CL): camiones en curso y cupos sin camión ----- */
+const APP_INGRESOS='https://marcosdguillermo.github.io/ingresos-egresos-loberia/';
+const PASOS_ING=['Anunciado','Arribo','Calado','Descargando'], PASOS_EGR=['Anunciado','Arribo','Cargando'];
+function plantaHoy(){
+  const p=db.planta;
+  if(ui.esp==='personal'||!p)return '';
+  const H=hoy(), cupos=p.cupos||[];
+  const venc=cupos.filter(c=>c.fecha<H), deHoy=cupos.filter(c=>c.fecha===H), prox=cupos.filter(c=>c.fecha>H);
+  const resumen=[p.ing.length&&`🚛 ${p.ing.length} ingreso${p.ing.length>1?'s':''}`,p.egr.length&&`🚚 ${p.egr.length} egreso${p.egr.length>1?'s':''}`,
+    cupos.length&&`📋 ${deHoy.length} cupo${deHoy.length===1?'':'s'} hoy`+(venc.length?` · ${venc.length} vencido${venc.length>1?'s':''}`:'')].filter(Boolean).join(' · ')||'sin camiones en curso';
+  const camion=(x,paso)=>`<div class="lin"><span class="paso">${esc(paso)}</span>${esc([x.cliente||'Sin cliente',x.cereal,x.destino&&'→ '+x.destino+(x.corredor?' ('+x.corredor+')':''),x.planta,x.hora&&'desde '+x.hora].filter(Boolean).join(' · '))}</div>`;
+  const porPaso=(l,pasos)=>[...l].sort((a,b)=>b.e-a.e||a.fecha.localeCompare(b.fecha)).map(x=>camion(x,pasos[x.e]||'?')).join('');
+  // Cupos iguales (mismo día, cereal, corredor y destino) van en una línea
+  const agrupar=l=>{const g=new Map();l.forEach(c=>{const k=[c.fecha,c.cereal,c.corredor,c.destino,c.cliente].join('|');g.set(k,{...c,n:(g.get(k)?.n||0)+1})});return[...g.values()]};
+  const lineaCupo=(c,late)=>`<div class="lin ${late?'late':''}"><span class="paso">${c.fecha===H?'Hoy':esc(linda(c.fecha))}</span>${c.n>1?c.n+' × ':''}${esc([c.cereal,c.cliente,(c.corredor||'')+' → '+(c.destino||'')].filter(Boolean).join(' · '))}</div>`;
+  let h=`<details class="planta" ${ui.plantaCerrada?'':'open'}><summary><span>Planta hoy · ${esc(resumen)}</span><button id="bPlanta" title="Actualizar">↻</button></summary>`;
+  h+=`<h3>Ingresos en curso (${p.ing.length}) · ${p.finIng} finalizado${p.finIng===1?'':'s'} hoy</h3>`+(porPaso(p.ing,PASOS_ING)||'<div class="m">Ninguno.</div>');
+  h+=`<h3>Egresos en curso (${p.egr.length}) · ${p.finEgr} finalizado${p.finEgr===1?'':'s'} hoy</h3>`+(porPaso(p.egr,PASOS_EGR)||'<div class="m">Ninguno.</div>');
+  if(venc.length)h+=`<h3>Cupos vencidos sin camión (${venc.length})</h3>`+agrupar(venc).map(c=>lineaCupo(c,true)).join('');
+  h+=`<h3>Cupos de hoy sin camión (${deHoy.length})</h3>`+(agrupar(deHoy).map(c=>lineaCupo(c)).join('')||'<div class="m">Ninguno.</div>');
+  if(prox.length)h+=`<h3>Próximos cupos (${prox.length})</h3>`+agrupar(prox).map(c=>lineaCupo(c)).join('');
+  const act=db.extAt?new Date(db.extAt).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}):'';
+  h+=`<p class="m" style="margin:10px 0 0">${act?'Actualizado '+act+' · ':''}<a href="${APP_INGRESOS}" target="_blank" rel="noopener">Abrir app de ingresos</a></p></details>`;
+  return h;
+}
+document.addEventListener('toggle',e=>{if(e.target.matches?.('details.planta')){ui.plantaCerrada=!e.target.open;poner('ag_ui',ui)}},true);
+setInterval(()=>{if(!document.hidden)sync()},12e4);
 
 /* ----- clientes (lista de Ingresos y Egresos CL + tus observaciones) ----- */
 const nomCli=s=>String(s||'').replace(/\s+/g,' ').trim().toUpperCase();
@@ -383,6 +418,7 @@ $('#nueva').onsubmit=e=>{
 document.addEventListener('click',e=>{
   const b=e.target.closest('button'), c=e.target.closest('.t'), cl=e.target.closest('[data-cli]');
   if(cl){ui.cliente=cl.dataset.cli;poner('ag_ui',ui);pintar();scrollTo(0,0);return}
+  if(b?.id==='bPlanta'){e.preventDefault();db.extAt=0;$('#estado').textContent='Actualizando…';sync();return}
   if(b?.dataset.e){ui.esp=b.dataset.e;ui.proy='';ui.cliente=''}
   else if(b?.dataset.v){ui.vista=b.dataset.v;ui.cliente=''}
   else if(b&&'p'in b.dataset)ui.proy=b.dataset.p;
@@ -408,4 +444,5 @@ if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch((
 </script>
 </body>
 </html>
+
 
