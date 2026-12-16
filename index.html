@@ -47,6 +47,16 @@ dialog label{display:block;font-size:12px;color:var(--mut);margin:8px 0 2px}
 section.dia{background:color-mix(in srgb,var(--line) 35%,transparent);border-radius:12px;padding:2px 8px 4px;margin:8px 0}
 section.dia h2{display:flex;justify-content:space-between;gap:10px;font-size:14px;text-transform:none;letter-spacing:0;color:var(--ink);margin:8px 2px 6px}
 section.dia h2 span:first-child::first-letter{text-transform:uppercase}section.dia h2 span+span{color:var(--mut);font-weight:600}
+.calnav{display:flex;align-items:center;gap:6px;margin:12px 0 6px}.calnav b{flex:1;text-align:center}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.cal .cab{text-align:center;font-size:11px;color:var(--mut);padding:2px 0}
+.cal button{aspect-ratio:1/.85;padding:3px 0 0;display:flex;flex-direction:column;align-items:center;gap:2px;border-radius:8px;min-width:0}
+.cal button.hoy{border-color:var(--ac);font-weight:700;color:var(--ac)}
+.cal button.sel{background:var(--ac);border-color:var(--ac);color:var(--card)}
+.cal button.late span:first-child{color:var(--late)}.cal button.sel.late span:first-child{color:var(--card)}
+.pts{display:flex;gap:2px;flex-wrap:wrap;justify-content:center;max-width:90%}
+.pts i{width:6px;height:6px;border-radius:50%;background:var(--ac)}.pts i.pv{background:#e08a00}.sel .pts i{background:var(--card)}
+.t.rep{opacity:.75}
 h3.semana{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--ac);margin:18px 0 4px}
 .secando{border-left:4px solid #d97706;display:block}
 details.planta{background:var(--card);border:1px solid var(--line);border-left:4px solid #3b7dd8;border-radius:10px;padding:10px;margin-bottom:6px}
@@ -204,13 +214,13 @@ async function sync(){
 
 /* ----- pantalla ----- */
 const ESP=[['trabajo','Trabajo'],['personal','Personal'],['todo','Todo']];
-const VISTAS=[['hoy','Hoy'],['prox','Próximas'],['todas','Todas'],['clientes','Clientes'],['hechas','Hechas']];
+const VISTAS=[['hoy','Hoy'],['prox','Próximas'],['cal','Calendario'],['todas','Todas'],['clientes','Clientes'],['hechas','Hechas']];
 const enEsp=x=>ui.esp==='todo'||x.espacio===ui.esp;
 const botones=(l,sel,attr)=>l.map(([v,n])=>`<button data-${attr}="${esc(v)}" class="${v===sel?'on':''}">${esc(n)}</button>`).join('');
 const linda=f=>f===hoy()?'Hoy':fecha(f).toLocaleDateString('es-AR',{weekday:'short',day:'numeric',month:'short'});
 
 function item(x){
-  const m=[x.fecha&&ui.vista!=='prox'&&`<span class="${x.fecha<hoy()&&x.hecha!=='1'?'late':''}">${esc(linda(x.fecha))}</span>`,
+  const m=[x.fecha&&ui.vista!=='prox'&&ui.vista!=='cal'&&`<span class="${x.fecha<hoy()&&x.hecha!=='1'?'late':''}">${esc(linda(x.fecha))}</span>`,
     x.repite&&'↻', x.cliente&&ui.vista!=='clientes'&&'👤 '+esc(x.cliente), x.proyecto&&esc(x.proyecto), x.etiquetas&&esc('@'+x.etiquetas),
     x.cliente&&x.creada&&ui.vista==='clientes'&&'anotada '+esc(linda(x.creada))].filter(Boolean).join(' · ');
   return `<div class="t p${esc(x.prioridad)} ${x.hecha==='1'?'done':''}" data-id="${esc(x.id)}">
@@ -232,6 +242,7 @@ function pintar(){
   const orden=(a,b)=>(a.fecha||'9999').localeCompare(b.fecha||'9999')||a.prioridad-b.prioridad;
   const sec=(t,a)=>a.length?`<h2>${esc(t)} (${a.length})</h2>`+a.map(item).join(''):'';
   let h='';
+  if(ui.vista==='cal'){$('#lista').innerHTML=calendario(l.filter(x=>x.hecha!=='1'&&x.fecha));return}
   if(ui.vista==='hechas'){
     h=sec('Completadas',l.filter(x=>x.hecha==='1').sort((a,b)=>b.completadaEl.localeCompare(a.completadaEl)).slice(0,50));
   }else{
@@ -259,6 +270,41 @@ function vencimientos(){
   if(!l.length)return '';
   return `<h2>Vencimientos · ${esc(totalVenc(l))}</h2>`+l.map(v=>vencItem(v)).join('');
 }
+/* ----- calendario mensual: tareas (con sus repeticiones) y vencimientos ----- */
+function calendario(tareas){
+  const H=hoy(); if(!ui.dia)ui.dia=H; if(!ui.mes)ui.mes=ui.dia.slice(0,7);
+  const [y,m]=ui.mes.split('-').map(Number), primero=new Date(y,m-1,1,12), ult=new Date(y,m,0,12);
+  const desde=iso(primero), hasta=iso(ult);
+  // Cada tarea en su fecha; las que se repiten, también en las próximas fechas del mes
+  const porDia={}, add=(f,x)=>(porDia[f]=porDia[f]||{t:[],v:[]}).t.push(x);
+  tareas.forEach(x=>{
+    if(x.fecha>=desde&&x.fecha<=hasta)add(x.fecha,x);
+    if(!x.repite)return;
+    let f=x.fecha,n=0;
+    while(n++<400){f=siguiente(f,x.repite,x.diaBase,f);if(f>hasta)break;if(f>=desde)add(f,{...x,_rep:true})}
+  });
+  const venc=ui.esp!=='trabajo'&&!ui.proy?(db.venc||[]):[];
+  venc.forEach(v=>(porDia[v.fecha]=porDia[v.fecha]||{t:[],v:[]}).v.push(v));
+  const mesTxt=primero.toLocaleDateString('es-AR',{month:'long'}).replace(/^./,c=>c.toUpperCase())+' '+y;
+  const otro=k=>{const d=new Date(y,m-1+k,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
+  let h=`<div class="calnav"><button data-mes="${otro(-1)}">‹</button><b>${esc(mesTxt)}</b><button data-mes="${otro(1)}">›</button>`+
+    `<button data-mes="${H.slice(0,7)}" data-dia="${H}">Hoy</button></div><div class="cal">`+
+    ['L','M','M','J','V','S','D'].map(d=>`<div class="cab">${d}</div>`).join('');
+  for(let i=0;i<(primero.getDay()+6)%7;i++)h+='<div></div>';
+  for(let d=1;d<=ult.getDate();d++){
+    const f=ui.mes+'-'+String(d).padStart(2,'0'), x=porDia[f]||{t:[],v:[]};
+    const late=f<H&&x.t.length, puntos=x.t.slice(0,3).map(()=>'<i></i>').join('')+x.v.slice(0,3).map(()=>'<i class="pv"></i>').join('');
+    h+=`<button class="${f===H?'hoy':''} ${f===ui.dia?'sel':''} ${late?'late':''}" data-dia="${f}"><span>${d}</span><span class="pts">${puntos}</span></button>`;
+  }
+  h+='</div>';
+  const sel=porDia[ui.dia]||{t:[],v:[]};
+  const nombre=ui.dia===H?'Hoy':fecha(ui.dia).toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'});
+  h+=`<section class="dia"><h2><span>${esc(nombre)}</span>${sel.v.length?`<span>${esc(totalVenc(sel.v))}</span>`:''}</h2>`+
+    (sel.t.length||sel.v.length?sel.t.sort((a,b)=>a.prioridad-b.prioridad).map(x=>x._rep?item({...x,fecha:ui.dia}).replace('class="t ','class="t rep '):item(x)).join('')+sel.v.map(v=>vencItem(v,false)).join('')
+      :'<p class="ayuda">Nada para este día. Escribí arriba y se agrega con esta fecha.</p>')+'</section>';
+  return h;
+}
+
 /* Próximas: un bloque por día con sus tareas y vencimientos (30 días) */
 function proximas(tareas){
   const lim=new Date();lim.setDate(lim.getDate()+30);
@@ -435,6 +481,7 @@ $('#nueva').onsubmit=e=>{
   e.preventDefault();const t=interpretar($('#q').value);if(!t.titulo)return;
   const esp=ui.esp==='todo'?'personal':ui.esp;
   if(!t.fecha&&ui.vista==='hoy'){t.fecha=hoy();t.diaBase=String(+t.fecha.slice(8))}
+  if(!t.fecha&&ui.vista==='cal'&&ui.dia){t.fecha=ui.dia;t.diaBase=String(+t.fecha.slice(8))}
   if(t.fecha>hoy()&&ui.vista==='hoy'){ui.vista='prox';poner('ag_ui',ui)}
   if(ui.vista==='hechas'){ui.vista='todas';poner('ag_ui',ui)}
   $('#q').value='';
@@ -443,6 +490,8 @@ $('#nueva').onsubmit=e=>{
 document.addEventListener('click',e=>{
   const b=e.target.closest('button'), c=e.target.closest('.t'), cl=e.target.closest('[data-cli]');
   if(cl){ui.cliente=cl.dataset.cli;poner('ag_ui',ui);pintar();scrollTo(0,0);return}
+  if(b&&'mes'in b.dataset){ui.mes=b.dataset.mes;ui.dia=b.dataset.dia||(hoy().startsWith(ui.mes)?hoy():ui.mes+'-01');poner('ag_ui',ui);pintar();return}
+  if(b?.dataset.dia){ui.dia=b.dataset.dia;poner('ag_ui',ui);pintar();return}
   if(b?.id==='bPlanta'){e.preventDefault();db.extAt=0;$('#estado').textContent='Actualizando…';sync();return}
   if(b?.dataset.e){ui.esp=b.dataset.e;ui.proy='';ui.cliente=''}
   else if(b?.dataset.v){ui.vista=b.dataset.v;ui.cliente=''}
