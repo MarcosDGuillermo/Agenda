@@ -44,6 +44,10 @@ dialog label{display:block;font-size:12px;color:var(--mut);margin:8px 0 2px}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;gap:10px;align-items:center;white-space:nowrap}
 #toast button{background:none;border:0;color:inherit;font-weight:700}
 [hidden]{display:none!important}
+section.dia{background:color-mix(in srgb,var(--line) 35%,transparent);border-radius:12px;padding:2px 8px 4px;margin:8px 0}
+section.dia h2{display:flex;justify-content:space-between;gap:10px;font-size:14px;text-transform:none;letter-spacing:0;color:var(--ink);margin:8px 2px 6px}
+section.dia h2 span:first-child::first-letter{text-transform:uppercase}section.dia h2 span+span{color:var(--mut);font-weight:600}
+h3.semana{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--ac);margin:18px 0 4px}
 .secando{border-left:4px solid #d97706;display:block}
 details.planta{background:var(--card);border:1px solid var(--line);border-left:4px solid #3b7dd8;border-radius:10px;padding:10px;margin-bottom:6px}
 details.planta summary{cursor:pointer;font-weight:600;display:flex;gap:8px;align-items:center;list-style:none}
@@ -206,7 +210,7 @@ const botones=(l,sel,attr)=>l.map(([v,n])=>`<button data-${attr}="${esc(v)}" cla
 const linda=f=>f===hoy()?'Hoy':fecha(f).toLocaleDateString('es-AR',{weekday:'short',day:'numeric',month:'short'});
 
 function item(x){
-  const m=[x.fecha&&`<span class="${x.fecha<hoy()&&x.hecha!=='1'?'late':''}">${esc(linda(x.fecha))}</span>`,
+  const m=[x.fecha&&ui.vista!=='prox'&&`<span class="${x.fecha<hoy()&&x.hecha!=='1'?'late':''}">${esc(linda(x.fecha))}</span>`,
     x.repite&&'↻', x.cliente&&ui.vista!=='clientes'&&'👤 '+esc(x.cliente), x.proyecto&&esc(x.proyecto), x.etiquetas&&esc('@'+x.etiquetas),
     x.cliente&&x.creada&&ui.vista==='clientes'&&'anotada '+esc(linda(x.creada))].filter(Boolean).join(' · ');
   return `<div class="t p${esc(x.prioridad)} ${x.hecha==='1'?'done':''}" data-id="${esc(x.id)}">
@@ -234,24 +238,45 @@ function pintar(){
     // Las observaciones de clientes sin fecha límite quedan solo en la ficha del cliente
     l=l.filter(x=>x.hecha!=='1'&&(!x.cliente||x.fecha)).sort(orden);
     if(ui.vista==='hoy')h=sec('Vencidas',l.filter(x=>x.fecha&&x.fecha<hoy()))+sec('Hoy',l.filter(x=>x.fecha===hoy()).sort((a,b)=>a.prioridad-b.prioridad));
-    else if(ui.vista==='prox')[...new Set(l.filter(x=>x.fecha>hoy()).map(x=>x.fecha))].forEach(f=>h+=sec(linda(f),l.filter(x=>x.fecha===f)));
+    else if(ui.vista==='prox')h=proximas(l.filter(x=>x.fecha>hoy()));
     else{const g=x=>x.proyecto||(x.cliente?'Clientes':'Sin proyecto');
       [...new Set(l.map(g))].sort().forEach(p=>h+=sec(p,l.filter(x=>g(x)===p)))}
   }
-  if(ui.esp!=='trabajo'&&!ui.proy&&(ui.vista==='hoy'||ui.vista==='prox'))h+=vencimientos();
+  if(ui.esp!=='trabajo'&&!ui.proy&&ui.vista==='hoy')h+=vencimientos();
   $('#lista').innerHTML=(ui.vista==='hoy'?plantaHoy()+secando():'')+(h||'<p class="ayuda" style="text-align:center;margin-top:30px">No hay tareas acá.</p>');
 }
 
-function vencimientos(){
-  const lim=new Date();lim.setDate(lim.getDate()+30);
-  const l=(db.venc||[]).filter(v=>ui.vista==='hoy'?v.fecha<=hoy():v.fecha>hoy()&&v.fecha<=iso(lim));
-  if(!l.length)return '';
-  const plata=(n,m)=>(m==='ARS'?'$ ':m+' ')+Math.round(n).toLocaleString('es-AR');
-  const total=[...new Set(l.map(v=>v.moneda))].map(m=>plata(l.filter(v=>v.moneda===m).reduce((s,v)=>s+v.monto,0),m)).join(' + ');
+const plata=(n,m)=>(m==='ARS'?'$ ':m+' ')+Math.round(n).toLocaleString('es-AR');
+const totalVenc=l=>[...new Set(l.map(v=>v.moneda))].map(m=>plata(l.filter(v=>v.moneda===m).reduce((s,v)=>s+v.monto,0),m)).join(' + ');
+function vencItem(v,conFecha=true){
   const url=/^https:\/\//.test(db.url||'')?db.url:'';
-  return `<h2>Vencimientos · ${esc(total)}</h2>`+l.map(v=>`<a class="t venc" ${url?`href="${esc(url)}" target="_blank" rel="noopener"`:''}>
-  <div><span>${esc(v.concepto)}</span><b>${v.estimado?'≈ ':''}${esc(plata(v.monto,v.moneda))}</b></div>
-  <div class="m"><span class="${v.fecha<hoy()?'late':''}">${esc(linda(v.fecha))}</span>${v.debito?' · débito automático':''}</div></a>`).join('');
+  const m=[conFecha&&`<span class="${v.fecha<hoy()?'late':''}">${esc(linda(v.fecha))}</span>`,v.debito&&'débito automático'].filter(Boolean).join(' · ');
+  return `<a class="t venc" ${url?`href="${esc(url)}" target="_blank" rel="noopener"`:''}>
+  <div><span>${esc(v.concepto)}</span><b>${v.estimado?'≈ ':''}${esc(plata(v.monto,v.moneda))}</b></div>${m?`<div class="m">${m}</div>`:''}</a>`;
+}
+function vencimientos(){
+  const l=(db.venc||[]).filter(v=>v.fecha<=hoy());
+  if(!l.length)return '';
+  return `<h2>Vencimientos · ${esc(totalVenc(l))}</h2>`+l.map(v=>vencItem(v)).join('');
+}
+/* Próximas: un bloque por día con sus tareas y vencimientos (30 días) */
+function proximas(tareas){
+  const lim=new Date();lim.setDate(lim.getDate()+30);
+  const venc=ui.esp!=='trabajo'&&!ui.proy?(db.venc||[]).filter(v=>v.fecha>hoy()&&v.fecha<=iso(lim)):[];
+  const dias=[...new Set([...tareas.map(x=>x.fecha),...venc.map(v=>v.fecha)])].sort();
+  if(!dias.length)return '';
+  const man=new Date();man.setDate(man.getDate()+1);
+  const fin=new Date();fin.setDate(fin.getDate()+(7-fin.getDay())%7);  // domingo de esta semana
+  const semana=f=>f<=iso(fin)?'Esta semana':f<=iso(new Date(fin.getFullYear(),fin.getMonth(),fin.getDate()+7))?'Semana que viene':'Más adelante';
+  let h=venc.length?`<p class="ayuda" style="margin:10px 0 0">Vencimientos de los próximos 30 días: <b>${esc(totalVenc(venc))}</b></p>`:'', sem='';
+  dias.forEach(f=>{
+    if(semana(f)!==sem){sem=semana(f);h+=`<h3 class="semana">${sem}</h3>`}
+    const t=tareas.filter(x=>x.fecha===f), v=venc.filter(x=>x.fecha===f);
+    const nombre=f===iso(man)?'Mañana':fecha(f).toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'short'});
+    h+=`<section class="dia"><h2><span>${esc(nombre)}</span>${v.length?`<span>${esc(totalVenc(v))}</span>`:''}</h2>`+
+      t.map(item).join('')+v.map(x=>vencItem(x,false)).join('')+'</section>';
+  });
+  return h;
 }
 
 /* ----- secadora (Control Secado y Cubicaje) ----- */
